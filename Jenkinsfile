@@ -39,6 +39,10 @@ pipeline {
         disableConcurrentBuilds()   // Prevent overlapping deployments
     }
 
+    triggers {
+        pollSCM('* * * * *')        // Check GitHub every minute for new commits
+    }
+
     stages {
         // ── 1. Verify SSH to Target Server ──────────────────────────────────
         stage('🔌 Verify Server SSH Connection') {
