@@ -36,8 +36,8 @@ fi
 
 # 3. Build and launch application containers
 echo "Deploying application containers..."
-sudo docker compose down --remove-orphans || true
-sudo docker compose up -d --build
+sudo docker compose -f deploy/compose/docker-compose.yml --env-file .env down --remove-orphans || true
+sudo docker compose -f deploy/compose/docker-compose.yml --env-file .env up -d --build
 
 # 4. Remove dangling Docker images
 sudo docker image prune -f

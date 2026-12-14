@@ -5,11 +5,11 @@ FROM node:20-alpine
 WORKDIR /app
 
 # Install production dependencies
-COPY package*.json ./
+COPY backend/package*.json ./
 RUN npm install --omit=dev
 
 # Copy source code
-COPY . .
+COPY backend/ .
 
 # Set default production environment
 ENV NODE_ENV=production

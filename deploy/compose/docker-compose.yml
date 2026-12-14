@@ -7,13 +7,13 @@ services:
   backend:
     image: ${BACKEND_IMAGE:-netflix-backend:latest}
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: deploy/docker/backend.Dockerfile
     container_name: netflix-backend
     restart: always
     stop_grace_period: 3s
     env_file:
-      - .env
+      - ../../.env
     environment:
       - NODE_ENV=production
       - SERVER_PORT=${SERVER_PORT:-8000}
@@ -49,8 +49,8 @@ services:
   frontend:
     image: ${FRONTEND_IMAGE:-netflix-frontend:latest}
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: deploy/docker/frontend.Dockerfile
     container_name: netflix-frontend
     restart: always
     stop_grace_period: 3s

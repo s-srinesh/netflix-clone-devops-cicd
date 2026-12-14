@@ -135,7 +135,7 @@ REMOTE_SCRIPT
         stage('🔨 Build & Push Backend Image') {
             steps {
                 echo '🔨 Building backend Docker image...'
-                sh "docker build --no-cache -f ${BACKEND_DIR}/Dockerfile -t ${BACKEND_IMAGE}:latest ./${BACKEND_DIR}"
+                sh "docker build --no-cache -f deploy/docker/backend.Dockerfile -t ${BACKEND_IMAGE}:latest ."
                 echo '📦 Backend image built. Logging in to Docker Hub...'
                 withCredentials([usernamePassword(
                     credentialsId: "${DOCKERHUB_CRED_ID}",
@@ -156,7 +156,7 @@ REMOTE_SCRIPT
         stage('🎨 Build & Push Frontend Image') {
             steps {
                 echo '🎨 Building frontend Docker image...'
-                sh "docker build --no-cache -f ${FRONTEND_DIR}/Dockerfile -t ${FRONTEND_IMAGE}:latest ./${FRONTEND_DIR}"
+                sh "docker build --no-cache -f deploy/docker/frontend.Dockerfile -t ${FRONTEND_IMAGE}:latest ."
                 echo '📦 Frontend image built. Logging in to Docker Hub...'
                 withCredentials([usernamePassword(
                     credentialsId: "${DOCKERHUB_CRED_ID}",
@@ -176,7 +176,7 @@ REMOTE_SCRIPT
         // ── 5. Sync Configs & .env to Server ────────────────────────────────
         stage('📁 Copy Configs to Server') {
             steps {
-                echo "📁 Syncing docker-compose.yml and .env to ${VM_HOST}..."
+                echo "📁 Syncing deploy/ and .env to ${VM_HOST}..."
                 withCredentials([
                     sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
                     file(credentialsId: "${ENV_FILE_CRED_ID}", variable: 'SECRET_ENV_FILE')
@@ -196,14 +196,17 @@ Host server
     ConnectTimeout 20
 EOF
 
-                        ssh -F "$SSH_CFG" server "mkdir -p ${VM_APP_DIR}"
-                        scp -F "$SSH_CFG" ./docker-compose.yml "server:${VM_APP_DIR}/docker-compose.yml"
+                        ssh -F "$SSH_CFG" server "mkdir -p ${VM_APP_DIR}/deploy"
+                        rsync -avz --delete \
+                            -e "ssh -F $SSH_CFG" \
+                            --exclude='.git' --exclude='.env' --exclude='*.log' \
+                            ./deploy/ "server:${VM_APP_DIR}/deploy/"
                         scp -F "$SSH_CFG" "$SECRET_ENV_FILE" "server:${VM_APP_DIR}/.env"
 
                         ssh -F "$SSH_CFG" server "VM_APP_DIR='${VM_APP_DIR}' VM_HOST='${VM_HOST}' BACKEND_IMAGE='${BACKEND_IMAGE}' FRONTEND_IMAGE='${FRONTEND_IMAGE}' bash -s" << 'REMOTE_ENV'
 set -e
 ENV_FILE="${VM_APP_DIR}/.env"
-sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/docker-compose.yml"
+sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/deploy/compose/docker-compose.yml" "${VM_APP_DIR}/deploy/nginx/nginx.conf"
 
 upsert_env() {
     local KEY="$1"
@@ -259,10 +262,10 @@ EOF
                             "VM_APP_DIR='${VM_APP_DIR}' DOCKERHUB_USER='${DOCKERHUB_USER}' DOCKERHUB_PASSWORD='${DOCKERHUB_PASSWORD}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
 set -e
 echo "${DOCKERHUB_PASSWORD}" | docker login -u "${DOCKERHUB_USER}" --password-stdin
-cd "${VM_APP_DIR}"
-docker compose --env-file "${VM_APP_DIR}/.env" pull
-docker compose --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
-if ! docker compose --env-file "${VM_APP_DIR}/.env" up -d --no-build --force-recreate --remove-orphans; then
+cd "${VM_APP_DIR}/deploy/compose"
+docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" pull
+docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
+if ! docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" up -d --no-build --force-recreate --remove-orphans; then
     docker logs --tail 100 "${BACKEND_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${FRONTEND_CONTAINER}" 2>&1 || true
     exit 1
