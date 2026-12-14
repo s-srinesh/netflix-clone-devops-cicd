@@ -16,6 +16,7 @@ pipeline {
         GIT_URL    = "https://github.com/s-srinesh/netflix-clone-devops-cicd.git"
 
         // ── Smoke Test: Container Names ─────────────────────────────────────
+        DB_CONTAINER       = "netflix-postgres"
         BACKEND_CONTAINER  = "netflix-backend"
         FRONTEND_CONTAINER = "netflix-frontend"
     }
@@ -178,6 +179,7 @@ set -e
 cd "${VM_APP_DIR}/deploy/compose"
 docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
 if ! docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" up -d --build --force-recreate --remove-orphans; then
+    docker logs --tail 100 "${DB_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${BACKEND_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${FRONTEND_CONTAINER}" 2>&1 || true
     exit 1
@@ -227,6 +229,7 @@ check_container() {
     fi
 }
 
+check_container "${DB_CONTAINER}"       "PostgreSQL"
 check_container "${BACKEND_CONTAINER}"  "Backend"
 check_container "${FRONTEND_CONTAINER}" "Frontend"
 

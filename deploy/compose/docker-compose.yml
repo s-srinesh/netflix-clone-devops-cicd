@@ -2,6 +2,28 @@ name: netflix-clone
 
 services:
   # ==========================================
+  # PostgreSQL Database Service
+  # ==========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: netflix-postgres
+    restart: always
+    environment:
+      - POSTGRES_USER=${DB_USER:-postgres}
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=${DB_NAME:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - netflix-network
+
+  # ==========================================
   # Backend API Service (Node.js + Express)
   # ==========================================
   backend:
@@ -17,12 +39,12 @@ services:
     environment:
       - NODE_ENV=production
       - SERVER_PORT=${SERVER_PORT:-8000}
-      - DB_HOST=${DB_HOST}
+      - DB_HOST=${DB_HOST:-postgres}
       - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-postgres}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME:-postgres}
-      - DB_SSL=${DB_SSL:-true}
+      - DB_SSL=${DB_SSL:-false}
       - JWT_SECRET=${JWT_SECRET}
       - TMDB_API_KEY=${TMDB_API_KEY}
       - MAILTRAP_TOKEN=${MAILTRAP_TOKEN}
@@ -41,6 +63,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - netflix-network
 
@@ -72,3 +97,6 @@ services:
 networks:
   netflix-network:
     driver: bridge
+
+volumes:
+  postgres_data:
