@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# Netflix Clone - EC2 Deployment Script
+# Netflix Clone - Ubuntu Server Deployment Script
 # ==============================================================================
 
 set -e
@@ -43,4 +43,4 @@ sudo docker compose up -d --build
 sudo docker image prune -f
 
 echo "Deployment completed successfully."
-echo "Application URL: http://$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4 || echo 'localhost')"
+echo "Application URL: http://$(hostname -I | awk '{print $1}' || echo '192.168.1.50')"

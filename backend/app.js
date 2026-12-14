@@ -54,6 +54,11 @@ export const expressServer = () => {
    */
   app.use(cookieParser());
 
+  // Health check endpoint for Docker and Jenkins smoke tests
+  app.get('/api/health', (req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
   // Defines routes for the '/api/v1/account' , '/api/v1/movie' , '/api/v1/tv' , /api/v1/search', '/api/v1/upload' path.
   app.use('/api/v1/account', authRoutes);
   app.use('/api/v1/movie', protectedRoute, movieRoutes);

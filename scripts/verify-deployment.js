@@ -1,16 +1,14 @@
 /**
- * Netflix Clone 3-Tier VPC Architecture Verification Script
- * Validates Frontend, Backend API, RDS PostgreSQL, S3, and Security Isolation.
+ * Netflix Clone Single-Server Deployment Verification Script
+ * Validates Frontend, Backend API, Database, and S3 integration.
  */
 
-const FRONTEND_HOST = process.env.CLIENT_HOST || '3.107.19.174';
+const FRONTEND_HOST = process.env.CLIENT_HOST || '192.168.1.50';
 const FRONTEND_URL = `http://${FRONTEND_HOST}`;
-const BACKEND_PRIVATE_IP = process.env.BACKEND_HOST || '10.0.128.135';
-const RDS_ENDPOINT = process.env.DB_HOST || 'database-2.cpcgg0esko34.ap-southeast-2.rds.amazonaws.com';
 
 async function runTests() {
   console.log('====================================================');
-  console.log('🚀 Netflix Clone 3-Tier VPC Deployment Verification');
+  console.log('🚀 Netflix Clone Server Deployment Verification');
   console.log('====================================================\n');
 
   let passed = 0;
@@ -85,15 +83,12 @@ async function runTests() {
     if (!json.success || !json.videoUrl) throw new Error(`Upload failed: ${json.message}`);
   });
 
-  // 5. Backend Private Isolation
-  await check('Backend Network Isolation (Direct port 8000 blocked externally)', async () => {
-    try {
-      await fetch(`http://${BACKEND_PRIVATE_IP}:8000/`, { signal: AbortSignal.timeout(3000) });
-      throw new Error('Direct connection succeeded when it should have timed out!');
-    } catch (e) {
-      if (e.message.includes('succeeded')) throw e;
-      // Timeout is expected and desired
-    }
+  // 5. Backend Health Endpoint via Nginx Reverse Proxy
+  await check('Backend Health Check (/api/health)', async () => {
+    const res = await fetch(`${FRONTEND_URL}/api/health`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`HTTP status ${res.status}`);
+    const json = await res.json();
+    if (json.status !== 'ok') throw new Error(`Unexpected health response: ${JSON.stringify(json)}`);
   });
 
   console.log('\n====================================================');

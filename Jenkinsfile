@@ -1,183 +1,371 @@
 pipeline {
     agent any
+    environment {
+        DOCKER_BUILDKIT = '1'
 
-    options {
-        disableConcurrentBuilds()
+        // ── Credentials IDs ─────────────────────────────────────────────────
+        VM_SSH_CRED_ID    = "srinesh-server-ssh" // Jenkins SSH key credential ID (srinesh-demo)
+        GITHUB_CRED_ID    = "github-cred"        // Jenkins GitHub credential ID
+        DOCKERHUB_CRED_ID = "dockerhub-creds"    // Jenkins Docker Hub credential ID
+        ENV_FILE_CRED_ID  = "netflix-env"        // Jenkins Secret File credential ID (.env)
+
+        // ── Docker Image Names ──────────────────────────────────────────────
+        BACKEND_IMAGE  = "srinesh/netflix-backend"
+        FRONTEND_IMAGE = "srinesh/netflix-frontend"
+
+        // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
+        VM_USER     = "srinesh-demo"
+        VM_HOST     = "192.168.1.50"
+        VM_SSH_PORT = "22"
+        VM_APP_DIR  = "/home/srinesh-demo/netflix-clone"
+
+        // ── Git Configuration ───────────────────────────────────────────────
+        GIT_BRANCH = "srinesh-demo-seploy-server"
+        GIT_URL    = "https://github.com/s-srinesh/netflix-clone-devops-cicd.git"
+
+        // ── Source Directories ──────────────────────────────────────────────
+        BACKEND_DIR  = "backend"
+        FRONTEND_DIR = "frontend"
+
+        // ── Smoke Test: Container Names ─────────────────────────────────────
+        BACKEND_CONTAINER  = "netflix-backend"
+        FRONTEND_CONTAINER = "netflix-frontend"
     }
 
-    environment {
-        FRONTEND_HOST = '3.107.19.174'
-        BACKEND_HOST  = '10.0.128.135'
-        EC2_USER      = 'ubuntu'
+    options {
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        disableConcurrentBuilds()   // Prevent overlapping deployments
     }
 
     stages {
-        stage('Checkout Source Code') {
+        // ── 1. Verify SSH to Target Server ──────────────────────────────────
+        stage('🔌 Verify Server SSH Connection') {
             steps {
-                echo 'Pulling latest code from GitHub repository...'
-                checkout scm
-            }
-        }
-
-        stage('Prepare Environment') {
-            steps {
-                echo 'Configuring deployment environment variables (.env)...'
-                script {
-                    def envInjected = false
-                    ['netflix-env', 'netflix_env'].each { credId ->
-                        if (!envInjected) {
-                            try {
-                                withCredentials([file(credentialsId: credId, variable: 'PROD_ENV_FILE')]) {
-                                    writeFile file: '.env', text: readFile(PROD_ENV_FILE)
-                                    echo "Successfully injected .env from Jenkins credential: ${credId}"
-                                    envInjected = true
-                                }
-                            } catch (err) {
-                                // Continue to next credential or workspace fallback
-                            }
-                        }
-                    }
-
-                    if (!envInjected) {
-                        if (fileExists('.env')) {
-                            echo 'Using existing workspace .env configuration.'
-                        } else if (fileExists('.env.example')) {
-                            writeFile file: '.env', text: readFile('.env.example')
-                            echo 'Created .env from .env.example template.'
-                        }
-                    }
-
-                    // Enforce active 3-tier VPC parameters
-                    def envContent = readFile('.env')
-                    def updates = [
-                        'FRONTEND_PORT': '80',
-                        'CLIENT_HOST'  : "${env.FRONTEND_HOST}",
-                        'CLIENT_PORT'  : '80',
-                        'CLIENT_URL'   : "http://${env.FRONTEND_HOST}",
-                        'BACKEND_HOST' : "${env.BACKEND_HOST}",
-                        'BACKEND_PORT' : '8000',
-                        'DB_HOST'      : 'database-2.cpcgg0esko34.ap-southeast-2.rds.amazonaws.com',
-                        'DB_PORT'      : '5432',
-                        'AWS_REGION'   : 'ap-southeast-2'
-                    ]
-
-                    updates.each { key, val ->
-                        if (envContent.contains("${key}=")) {
-                            envContent = envContent.replaceAll(/(?m)^${key}=.*/, "${key}=${val}")
-                        } else {
-                            envContent += "\n${key}=${val}"
-                        }
-                    }
-
-                    writeFile file: '.env', text: envContent
-                    echo 'Environment configuration verified for 3-tier deployment.'
+                echo "🔌 Testing SSH connection to ${VM_USER}@${VM_HOST}:${VM_SSH_PORT}..."
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${VM_SSH_CRED_ID}",
+                    keyFileVariable: 'SSH_KEY'
+                )]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+                        ssh -F "$SSH_CFG" server 'echo "🔑 Server SSH OK — $(hostname) ($(hostname -I | awk "{print \$1}"))"'
+                    '''
                 }
+                echo '✅ SSH connection verified.'
             }
         }
 
-        stage('Deploy to Private Backend Server') {
+        // ── 1.5. Ensure Docker & Docker Compose on Server ───────────────────
+        stage('🛠️ Ensure Docker on Server') {
             steps {
-                echo "Deploying Backend container to Private EC2 (${env.BACKEND_HOST}) via Frontend Bastion (${env.FRONTEND_HOST})..."
-                script {
-                    def deployed = false
-                    ['ec2-ssh-key', 'cloud-demo-keypair', 'ec2_key'].each { credId ->
-                        if (!deployed) {
-                            try {
-                                withCredentials([file(credentialsId: credId, variable: 'SSH_KEY_FILE')]) {
-                                    echo "Using SSH key from Jenkins credential: ${credId}"
-                                    bat """
-                                        @echo off
-                                        icacls "%SSH_KEY_FILE%" /inheritance:r >nul 2>&1
-                                        icacls "%SSH_KEY_FILE%" /grant:r SYSTEM:F Administrators:F >nul 2>&1
-                                        scp -i "%SSH_KEY_FILE%" -o "ProxyCommand=ssh -i \\"%SSH_KEY_FILE%\\" -o StrictHostKeyChecking=no -W %%h:%%p ${env.EC2_USER}@${env.FRONTEND_HOST}" -o StrictHostKeyChecking=no .env ${env.EC2_USER}@${env.BACKEND_HOST}:/home/ubuntu/netflix-clone/.env
-                                        ssh -i "%SSH_KEY_FILE%" -o "ProxyCommand=ssh -i \\"%SSH_KEY_FILE%\\" -o StrictHostKeyChecking=no -W %%h:%%p ${env.EC2_USER}@${env.FRONTEND_HOST}" -o StrictHostKeyChecking=no ${env.EC2_USER}@${env.BACKEND_HOST} "cd /home/ubuntu/netflix-clone && git fetch origin main && git reset --hard origin/main && sudo docker compose -f docker-compose.backend.yml up -d --build --force-recreate"
-                                    """
-                                    deployed = true
-                                }
-                            } catch (err) {
-                                // Fall through to next credential or workspace key
-                            }
-                        }
-                    }
+                echo '🛠️ Checking and installing Docker & Docker Compose on server...'
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${VM_SSH_CRED_ID}",
+                    keyFileVariable: 'SSH_KEY'
+                )]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
 
-                    if (!deployed) {
-                        def localKey = fileExists('cloud-demo-keypair.pem') ? 'cloud-demo-keypair.pem' : 'ec2_key.pem'
-                        echo "Using workspace key file: ${localKey}"
-                        bat """
-                            @echo off
-                            icacls "${localKey}" /inheritance:r >nul 2>&1
-                            icacls "${localKey}" /grant:r SYSTEM:F Administrators:F >nul 2>&1
-                            scp -i "${localKey}" -o "ProxyCommand=ssh -i \\"${localKey}\\" -o StrictHostKeyChecking=no -W %%h:%%p ${env.EC2_USER}@${env.FRONTEND_HOST}" -o StrictHostKeyChecking=no .env ${env.EC2_USER}@${env.BACKEND_HOST}:/home/ubuntu/netflix-clone/.env
-                            ssh -i "${localKey}" -o "ProxyCommand=ssh -i \\"${localKey}\\" -o StrictHostKeyChecking=no -W %%h:%%p ${env.EC2_USER}@${env.FRONTEND_HOST}" -o StrictHostKeyChecking=no ${env.EC2_USER}@${env.BACKEND_HOST} "cd /home/ubuntu/netflix-clone && git fetch origin main && git reset --hard origin/main && sudo docker compose -f docker-compose.backend.yml up -d --build --force-recreate"
-                        """
-                    }
+                        echo "🔍 Checking Docker on ${VM_HOST}..."
+                        ssh -F "$SSH_CFG" server 'bash -s' << 'REMOTE_SCRIPT'
+set -e
+if ! command -v docker >/dev/null 2>&1; then
+    echo '🐳 Docker not found. Installing via get.docker.com...'
+    sudo rm -f /etc/apt/sources.list.d/docker.list || true
+    curl -fsSL https://get.docker.com -o get-docker.sh
+    sudo sh get-docker.sh
+    rm -f get-docker.sh
+    sudo systemctl enable --now docker
+fi
+if ! docker compose version >/dev/null 2>&1; then
+    sudo apt-get update -y
+    sudo apt-get install -y docker-compose-plugin
+fi
+TARGET_USER=$(whoami)
+if ! id -nG "$TARGET_USER" | grep -qw docker; then
+    sudo usermod -aG docker "$TARGET_USER"
+fi
+sudo docker --version
+sudo docker compose version
+REMOTE_SCRIPT
+                    '''
                 }
+                echo '✅ Docker & Docker Compose are ready on server.'
             }
         }
 
-        stage('Deploy to Public Frontend Server') {
+        // ── 2. Checkout Source Code ─────────────────────────────────────────
+        stage('📥 Checkout Code') {
             steps {
-                echo "Deploying Frontend container to Public EC2 (${env.FRONTEND_HOST})..."
-                script {
-                    def deployed = false
-                    ['ec2-ssh-key', 'cloud-demo-keypair', 'ec2_key'].each { credId ->
-                        if (!deployed) {
-                            try {
-                                withCredentials([file(credentialsId: credId, variable: 'SSH_KEY_FILE')]) {
-                                    echo "Using SSH key from Jenkins credential: ${credId}"
-                                    bat """
-                                        @echo off
-                                        icacls "%SSH_KEY_FILE%" /inheritance:r >nul 2>&1
-                                        icacls "%SSH_KEY_FILE%" /grant:r SYSTEM:F Administrators:F >nul 2>&1
-                                        scp -i "%SSH_KEY_FILE%" -o StrictHostKeyChecking=no .env ${env.EC2_USER}@${env.FRONTEND_HOST}:/home/ubuntu/netflix-clone/.env
-                                        ssh -i "%SSH_KEY_FILE%" -o StrictHostKeyChecking=no ${env.EC2_USER}@${env.FRONTEND_HOST} "cd /home/ubuntu/netflix-clone && git fetch origin main && git reset --hard origin/main && BACKEND_HOST=${env.BACKEND_HOST} sudo docker compose -f docker-compose.frontend.yml up -d --build --force-recreate"
-                                    """
-                                    deployed = true
-                                }
-                            } catch (err) {
-                                // Fall through to next credential or workspace key
-                            }
-                        }
-                    }
+                echo '📥 Fetching source code...'
+                git branch: "${GIT_BRANCH}",
+                    url: "${GIT_URL}",
+                    credentialsId: "${GITHUB_CRED_ID}"
+                echo "✅ Checked out branch '${GIT_BRANCH}' from ${GIT_URL}"
+            }
+        }
 
-                    if (!deployed) {
-                        def localKey = fileExists('cloud-demo-keypair.pem') ? 'cloud-demo-keypair.pem' : 'ec2_key.pem'
-                        echo "Using workspace key file: ${localKey}"
-                        bat """
-                            @echo off
-                            icacls "${localKey}" /inheritance:r >nul 2>&1
-                            icacls "${localKey}" /grant:r SYSTEM:F Administrators:F >nul 2>&1
-                            scp -i "${localKey}" -o StrictHostKeyChecking=no .env ${env.EC2_USER}@${env.FRONTEND_HOST}:/home/ubuntu/netflix-clone/.env
-                            ssh -i "${localKey}" -o StrictHostKeyChecking=no ${env.EC2_USER}@${env.FRONTEND_HOST} "cd /home/ubuntu/netflix-clone && git fetch origin main && git reset --hard origin/main && BACKEND_HOST=${env.BACKEND_HOST} sudo docker compose -f docker-compose.frontend.yml up -d --build --force-recreate"
-                        """
-                    }
+        // ── 3. Build & Push Backend ─────────────────────────────────────────
+        stage('🔨 Build & Push Backend Image') {
+            steps {
+                echo '🔨 Building backend Docker image...'
+                sh "docker build --no-cache -f ${BACKEND_DIR}/Dockerfile -t ${BACKEND_IMAGE}:latest ./${BACKEND_DIR}"
+                echo '📦 Backend image built. Logging in to Docker Hub...'
+                withCredentials([usernamePassword(
+                    credentialsId: "${DOCKERHUB_CRED_ID}",
+                    usernameVariable: 'DOCKERHUB_USER',
+                    passwordVariable: 'DOCKERHUB_PASSWORD'
+                )]) {
+                    sh """
+                        echo \$DOCKERHUB_PASSWORD | docker login -u \$DOCKERHUB_USER --password-stdin
+                        echo '⬆️ Pushing backend image to Docker Hub...'
+                        docker push ${BACKEND_IMAGE}:latest
+                    """
                 }
+                echo "✅ Backend image pushed: ${BACKEND_IMAGE}:latest"
             }
         }
 
-        stage('Health & Integration Verification') {
+        // ── 4. Build & Push Frontend ────────────────────────────────────────
+        stage('🎨 Build & Push Frontend Image') {
             steps {
-                echo "Verifying application health and integration across 3 tiers..."
-                sleep 5
-                bat "node scripts/verify-deployment.js"
+                echo '🎨 Building frontend Docker image...'
+                sh "docker build --no-cache -f ${FRONTEND_DIR}/Dockerfile -t ${FRONTEND_IMAGE}:latest ./${FRONTEND_DIR}"
+                echo '📦 Frontend image built. Logging in to Docker Hub...'
+                withCredentials([usernamePassword(
+                    credentialsId: "${DOCKERHUB_CRED_ID}",
+                    usernameVariable: 'DOCKERHUB_USER',
+                    passwordVariable: 'DOCKERHUB_PASSWORD'
+                )]) {
+                    sh """
+                        echo \$DOCKERHUB_PASSWORD | docker login -u \$DOCKERHUB_USER --password-stdin
+                        echo '⬆️ Pushing frontend image to Docker Hub...'
+                        docker push ${FRONTEND_IMAGE}:latest
+                    """
+                }
+                echo "✅ Frontend image pushed: ${FRONTEND_IMAGE}:latest"
+            }
+        }
+
+        // ── 5. Sync Configs & .env to Server ────────────────────────────────
+        stage('📁 Copy Configs to Server') {
+            steps {
+                echo "📁 Syncing docker-compose.yml and .env to ${VM_HOST}..."
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
+                    file(credentialsId: "${ENV_FILE_CRED_ID}", variable: 'SECRET_ENV_FILE')
+                ]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        ssh -F "$SSH_CFG" server "mkdir -p ${VM_APP_DIR}"
+                        scp -F "$SSH_CFG" ./docker-compose.yml "server:${VM_APP_DIR}/docker-compose.yml"
+                        scp -F "$SSH_CFG" "$SECRET_ENV_FILE" "server:${VM_APP_DIR}/.env"
+
+                        ssh -F "$SSH_CFG" server "VM_APP_DIR='${VM_APP_DIR}' VM_HOST='${VM_HOST}' BACKEND_IMAGE='${BACKEND_IMAGE}' FRONTEND_IMAGE='${FRONTEND_IMAGE}' bash -s" << 'REMOTE_ENV'
+set -e
+ENV_FILE="${VM_APP_DIR}/.env"
+sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/docker-compose.yml"
+
+upsert_env() {
+    local KEY="$1"
+    local VAL="$2"
+    if grep -qE "^${KEY}=" "$ENV_FILE"; then
+        sed -i "s|^${KEY}=.*|${KEY}=${VAL}|" "$ENV_FILE"
+    else
+        printf '\n%s=%s\n' "$KEY" "$VAL" >> "$ENV_FILE"
+    fi
+}
+
+upsert_env "CLIENT_HOST"    "${VM_HOST}"
+upsert_env "CLIENT_URL"     "http://${VM_HOST}"
+upsert_env "BACKEND_IMAGE"  "${BACKEND_IMAGE}"
+upsert_env "FRONTEND_IMAGE" "${FRONTEND_IMAGE}"
+
+chmod 600 "$ENV_FILE"
+REMOTE_ENV
+                    '''
+                }
+                echo '✅ Configs and .env synced to server.'
+            }
+        }
+
+        // ── 6. Deploy to Server ─────────────────────────────────────────────
+        stage('🚀 Deploy to Server') {
+            steps {
+                echo "🚀 Deploying Backend & Frontend containers to ${VM_HOST}..."
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
+                    usernamePassword(
+                        credentialsId: "${DOCKERHUB_CRED_ID}",
+                        usernameVariable: 'DOCKERHUB_USER',
+                        passwordVariable: 'DOCKERHUB_PASSWORD'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        ssh -F "$SSH_CFG" server \
+                            "VM_APP_DIR='${VM_APP_DIR}' DOCKERHUB_USER='${DOCKERHUB_USER}' DOCKERHUB_PASSWORD='${DOCKERHUB_PASSWORD}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
+set -e
+echo "${DOCKERHUB_PASSWORD}" | docker login -u "${DOCKERHUB_USER}" --password-stdin
+cd "${VM_APP_DIR}"
+docker compose --env-file "${VM_APP_DIR}/.env" pull
+docker compose --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
+if ! docker compose --env-file "${VM_APP_DIR}/.env" up -d --no-build --force-recreate --remove-orphans; then
+    docker logs --tail 100 "${BACKEND_CONTAINER}" 2>&1 || true
+    docker logs --tail 100 "${FRONTEND_CONTAINER}" 2>&1 || true
+    exit 1
+fi
+docker logout
+docker image prune -af --filter "until=12h" || true
+REMOTE_DEPLOY
+
+                        echo "⏳ Waiting 15 seconds for services to initialize..."
+                        sleep 15
+                    '''
+                }
+                echo '✅ Deployment completed on server.'
+            }
+        }
+
+        // ── 7. Post-Deploy Smoke Test ───────────────────────────────────────
+        stage('🩺 Post-Deploy Smoke Test') {
+            steps {
+                echo "🩺 Running smoke tests on ${VM_HOST}..."
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${VM_SSH_CRED_ID}",
+                    keyFileVariable: 'SSH_KEY'
+                )]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        check_remote_container() {
+                            local CNAME="$1"
+                            local LABEL="$2"
+                            ssh -F "$SSH_CFG" server bash -s "$CNAME" "$LABEL" << 'EOF'
+NAME="$1"
+LABEL="$2"
+STATUS=$(docker inspect --format='{{.State.Status}}' "$NAME" 2>/dev/null || echo 'missing')
+HEALTH=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$NAME" 2>/dev/null || echo 'none')
+echo "$LABEL ($NAME): Status=$STATUS | Health=$HEALTH"
+if [ "$STATUS" != 'running' ] || [ "$HEALTH" = 'unhealthy' ]; then
+    docker logs --tail 50 "$NAME" 2>/dev/null || true
+    exit 1
+fi
+EOF
+                        }
+
+                        check_remote_container "$BACKEND_CONTAINER"  "Backend"
+                        check_remote_container "$FRONTEND_CONTAINER" "Frontend"
+
+                        echo "🌐 Verifying end-to-end health (Nginx -> Backend)..."
+                        ssh -F "$SSH_CFG" server 'bash -s' << 'EOF'
+curl -fsS -o /dev/null http://127.0.0.1/
+for i in $(seq 1 10); do
+    if curl -fsS http://127.0.0.1/api/health; then
+        echo ""
+        exit 0
+    fi
+    echo "Waiting for backend health ($i/10)..."
+    sleep 3
+done
+echo "❌ End-to-end /api/health check failed after 30s." >&2
+exit 1
+EOF
+                    '''
+                }
+                echo '✅ Smoke test passed.'
             }
         }
     }
 
     post {
         always {
-            echo 'Pipeline execution finished.'
+            echo '🧹 Cleaning up Jenkins workspace...'
+            sh 'docker image prune -f || true'
+            cleanWs()
         }
         success {
-            echo "=========================================================="
-            echo "🎉 Deployment successful!"
-            echo "Public Frontend live at: http://${env.FRONTEND_HOST}"
-            echo "Private Backend running at: ${env.BACKEND_HOST}:8000"
-            echo "Video upload service available at: http://${env.FRONTEND_HOST}/upload.html"
-            echo "=========================================================="
+            echo """
+            ╔══════════════════════════════════════╗
+            ║  ✅ Server Deployment SUCCESSFUL! 🎉 ║
+            ║  Build: #${BUILD_NUMBER}             ║
+            ║  Branch: ${GIT_BRANCH}               ║
+            ║  URL: http://${VM_HOST}              ║
+            ╚══════════════════════════════════════╝
+            """
         }
         failure {
-            echo '❌ Pipeline failed. Check stage logs for details.'
+            echo """
+            ╔══════════════════════════════════════╗
+            ║  ❌ Server Deployment FAILED! 🔥     ║
+            ║  Build: #${BUILD_NUMBER}             ║
+            ║  Check logs above for details.       ║
+            ╚══════════════════════════════════════╝
+            """
         }
     }
 }

@@ -5,6 +5,7 @@ services:
   # Backend API Service (Node.js + Express)
   # ==========================================
   backend:
+    image: ${BACKEND_IMAGE:-netflix-backend:latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -26,13 +27,19 @@ services:
       - TMDB_API_KEY=${TMDB_API_KEY}
       - MAILTRAP_TOKEN=${MAILTRAP_TOKEN}
       - MAILTRAP_ENDPOINT=${MAILTRAP_ENDPOINT}
-      - CLIENT_URL=${CLIENT_URL:-http://13.211.103.223}
+      - CLIENT_URL=${CLIENT_URL:-http://192.168.1.50}
       - AWS_REGION=${AWS_REGION:-ap-southeast-2}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
     expose:
       - "8000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks:
       - netflix-network
 
@@ -40,6 +47,7 @@ services:
   # Frontend Service (React + Vite + Nginx)
   # ==========================================
   frontend:
+    image: ${FRONTEND_IMAGE:-netflix-frontend:latest}
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -49,7 +57,14 @@ services:
     ports:
       - "80:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       - netflix-network
 
