@@ -47,7 +47,7 @@ pipeline {
                         for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
                         icacls "%LOCAL_KEY%" /inheritance:r >nul
                         icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "echo Server SSH OK - $(hostname) ($(hostname -I | awk '{print $1}'))"
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "echo Server SSH OK && hostname && hostname -I"
                         set "RC=%ERRORLEVEL%"
                         del /f /q "%LOCAL_KEY%" >nul 2>&1
                         exit /b %RC%
