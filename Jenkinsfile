@@ -5,7 +5,6 @@ pipeline {
 
         // ── Credentials IDs ─────────────────────────────────────────────────
         VM_SSH_CRED_ID    = "srinesh-server-ssh" // Jenkins SSH key credential ID (srinesh-demo)
-        GITHUB_CRED_ID    = "github-cred"        // Jenkins GitHub credential ID
         DOCKERHUB_CRED_ID = "dockerhub-creds"    // Jenkins Docker Hub credential ID
         ENV_FILE_CRED_ID  = "netflix-env"        // Jenkins Secret File credential ID (.env)
 
@@ -37,10 +36,6 @@ pipeline {
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '10'))
         disableConcurrentBuilds()   // Prevent overlapping deployments
-    }
-
-    triggers {
-        pollSCM('* * * * *')        // Check GitHub every minute for new commits
     }
 
     stages {
@@ -129,8 +124,7 @@ REMOTE_SCRIPT
             steps {
                 echo '📥 Fetching source code...'
                 git branch: "${GIT_BRANCH}",
-                    url: "${GIT_URL}",
-                    credentialsId: "${GITHUB_CRED_ID}"
+                    url: "${GIT_URL}"
                 echo "✅ Checked out branch '${GIT_BRANCH}' from ${GIT_URL}"
             }
         }
