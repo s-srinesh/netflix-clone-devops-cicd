@@ -42,9 +42,15 @@ pipeline {
                 )]) {
                     bat '''
                         @echo off
-                        icacls "%SSH_KEY%" /inheritance:r >nul 2>&1
-                        icacls "%SSH_KEY%" /grant:r "%USERNAME%:F" SYSTEM:F Administrators:F >nul 2>&1
-                        ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "echo Server SSH OK - $(hostname) ($(hostname -I | awk '{print $1}'))"
+                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
+                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
+                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
+                        icacls "%LOCAL_KEY%" /inheritance:r >nul
+                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "echo Server SSH OK - $(hostname) ($(hostname -I | awk '{print $1}'))"
+                        set "RC=%ERRORLEVEL%"
+                        del /f /q "%LOCAL_KEY%" >nul 2>&1
+                        exit /b %RC%
                     '''
                 }
                 echo '✅ SSH connection verified.'
@@ -84,9 +90,15 @@ sudo docker compose version
                 )]) {
                     bat '''
                         @echo off
-                        icacls "%SSH_KEY%" /inheritance:r >nul 2>&1
-                        icacls "%SSH_KEY%" /grant:r "%USERNAME%:F" SYSTEM:F Administrators:F >nul 2>&1
-                        ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_ensure_docker.sh
+                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
+                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
+                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
+                        icacls "%LOCAL_KEY%" /inheritance:r >nul
+                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_ensure_docker.sh
+                        set "RC=%ERRORLEVEL%"
+                        del /f /q "%LOCAL_KEY%" >nul 2>&1
+                        exit /b %RC%
                     '''
                 }
                 echo '✅ Docker & Docker Compose are ready on server.'
@@ -135,12 +147,21 @@ chmod 600 "\$ENV_FILE"
                 ]) {
                     bat '''
                         @echo off
-                        icacls "%SSH_KEY%" /inheritance:r >nul 2>&1
-                        icacls "%SSH_KEY%" /grant:r "%USERNAME%:F" SYSTEM:F Administrators:F >nul 2>&1
-                        ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "mkdir -p %VM_APP_DIR%"
-                        tar --exclude=.git --exclude=node_modules --exclude=.env --exclude=.ci_ensure_docker.sh --exclude=.ci_prepare_env.sh -czf - . | ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL %VM_USER%@%VM_HOST% "tar -xzf - -C %VM_APP_DIR%"
-                        scp -i "%SSH_KEY%" -P %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL "%SECRET_ENV_FILE%" %VM_USER%@%VM_HOST%:%VM_APP_DIR%/.env
-                        ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_prepare_env.sh
+                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
+                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
+                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
+                        icacls "%LOCAL_KEY%" /inheritance:r >nul
+                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "mkdir -p %VM_APP_DIR%"
+                        if errorlevel 1 (del /f /q "%LOCAL_KEY%" >nul 2>&1 & exit /b 1)
+                        tar --exclude=.git --exclude=node_modules --exclude=.env --exclude=.ci_ensure_docker.sh --exclude=.ci_prepare_env.sh -czf - . | ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL %VM_USER%@%VM_HOST% "tar -xzf - -C %VM_APP_DIR%"
+                        if errorlevel 1 (del /f /q "%LOCAL_KEY%" >nul 2>&1 & exit /b 1)
+                        scp -i "%LOCAL_KEY%" -P %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL "%SECRET_ENV_FILE%" %VM_USER%@%VM_HOST%:%VM_APP_DIR%/.env
+                        if errorlevel 1 (del /f /q "%LOCAL_KEY%" >nul 2>&1 & exit /b 1)
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_prepare_env.sh
+                        set "RC=%ERRORLEVEL%"
+                        del /f /q "%LOCAL_KEY%" >nul 2>&1
+                        exit /b %RC%
                     '''
                 }
                 echo '✅ Code, configs, and .env synced to server.'
@@ -170,9 +191,15 @@ docker image prune -af --filter "until=12h" || true
                 )]) {
                     bat '''
                         @echo off
-                        icacls "%SSH_KEY%" /inheritance:r >nul 2>&1
-                        icacls "%SSH_KEY%" /grant:r "%USERNAME%:F" SYSTEM:F Administrators:F >nul 2>&1
-                        ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_deploy.sh
+                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
+                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
+                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
+                        icacls "%LOCAL_KEY%" /inheritance:r >nul
+                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_deploy.sh
+                        set "RC=%ERRORLEVEL%"
+                        del /f /q "%LOCAL_KEY%" >nul 2>&1
+                        exit /b %RC%
                     '''
                 }
                 echo '⏳ Waiting 15 seconds for services to initialize...'
@@ -223,9 +250,15 @@ exit 1
                 )]) {
                     bat '''
                         @echo off
-                        icacls "%SSH_KEY%" /inheritance:r >nul 2>&1
-                        icacls "%SSH_KEY%" /grant:r "%USERNAME%:F" SYSTEM:F Administrators:F >nul 2>&1
-                        ssh -i "%SSH_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_smoke_test.sh
+                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
+                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
+                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
+                        icacls "%LOCAL_KEY%" /inheritance:r >nul
+                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
+                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_smoke_test.sh
+                        set "RC=%ERRORLEVEL%"
+                        del /f /q "%LOCAL_KEY%" >nul 2>&1
+                        exit /b %RC%
                     '''
                 }
                 echo '✅ Smoke test passed.'
