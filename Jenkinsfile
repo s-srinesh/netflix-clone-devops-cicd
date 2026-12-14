@@ -4,13 +4,12 @@ pipeline {
         DOCKER_BUILDKIT = '1'
 
         // ── Credentials IDs ─────────────────────────────────────────────────
-        VM_SSH_CRED_ID    = "srinesh-server-ssh" // Jenkins SSH key credential ID (srinesh-demo)
-        DOCKERHUB_CRED_ID = "dockerhub-creds"    // Jenkins Docker Hub credential ID
-        ENV_FILE_CRED_ID  = "netflix-env"        // Jenkins Secret File credential ID (.env)
+        VM_SSH_CRED_ID   = "srinesh-server-ssh" // Jenkins SSH key credential ID (srinesh-demo)
+        ENV_FILE_CRED_ID = "netflix-env"        // Jenkins Secret File credential ID (.env)
 
         // ── Docker Image Names ──────────────────────────────────────────────
-        BACKEND_IMAGE  = "srinesh/netflix-backend"
-        FRONTEND_IMAGE = "srinesh/netflix-frontend"
+        BACKEND_IMAGE  = "netflix-backend"
+        FRONTEND_IMAGE = "netflix-frontend"
 
         // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
         VM_USER     = "srinesh-demo"
@@ -133,45 +132,21 @@ REMOTE_SCRIPT
             }
         }
 
-        // ── 3. Build & Push Backend ─────────────────────────────────────────
-        stage('🔨 Build & Push Backend Image') {
+        // ── 3. Build Backend ────────────────────────────────────────────────
+        stage('🔨 Build Backend Image') {
             steps {
                 echo '🔨 Building backend Docker image...'
                 sh "docker build --no-cache -f deploy/docker/backend.Dockerfile -t ${BACKEND_IMAGE}:latest ."
-                echo '📦 Backend image built. Logging in to Docker Hub...'
-                withCredentials([usernamePassword(
-                    credentialsId: "${DOCKERHUB_CRED_ID}",
-                    usernameVariable: 'DOCKERHUB_USER',
-                    passwordVariable: 'DOCKERHUB_PASSWORD'
-                )]) {
-                    sh """
-                        echo \$DOCKERHUB_PASSWORD | docker login -u \$DOCKERHUB_USER --password-stdin
-                        echo '⬆️ Pushing backend image to Docker Hub...'
-                        docker push ${BACKEND_IMAGE}:latest
-                    """
-                }
-                echo "✅ Backend image pushed: ${BACKEND_IMAGE}:latest"
+                echo "✅ Backend image built: ${BACKEND_IMAGE}:latest"
             }
         }
 
-        // ── 4. Build & Push Frontend ────────────────────────────────────────
-        stage('🎨 Build & Push Frontend Image') {
+        // ── 4. Build Frontend ───────────────────────────────────────────────
+        stage('🎨 Build Frontend Image') {
             steps {
                 echo '🎨 Building frontend Docker image...'
                 sh "docker build --no-cache -f deploy/docker/frontend.Dockerfile -t ${FRONTEND_IMAGE}:latest ."
-                echo '📦 Frontend image built. Logging in to Docker Hub...'
-                withCredentials([usernamePassword(
-                    credentialsId: "${DOCKERHUB_CRED_ID}",
-                    usernameVariable: 'DOCKERHUB_USER',
-                    passwordVariable: 'DOCKERHUB_PASSWORD'
-                )]) {
-                    sh """
-                        echo \$DOCKERHUB_PASSWORD | docker login -u \$DOCKERHUB_USER --password-stdin
-                        echo '⬆️ Pushing frontend image to Docker Hub...'
-                        docker push ${FRONTEND_IMAGE}:latest
-                    """
-                }
-                echo "✅ Frontend image pushed: ${FRONTEND_IMAGE}:latest"
+                echo "✅ Frontend image built: ${FRONTEND_IMAGE}:latest"
             }
         }
 
@@ -236,15 +211,11 @@ REMOTE_ENV
         // ── 6. Deploy to Server ─────────────────────────────────────────────
         stage('🚀 Deploy to Server') {
             steps {
-                echo "🚀 Deploying Backend & Frontend containers to ${VM_HOST}..."
-                withCredentials([
-                    sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
-                    usernamePassword(
-                        credentialsId: "${DOCKERHUB_CRED_ID}",
-                        usernameVariable: 'DOCKERHUB_USER',
-                        passwordVariable: 'DOCKERHUB_PASSWORD'
-                    )
-                ]) {
+                echo "🚀 Streaming images and deploying containers to ${VM_HOST}..."
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${VM_SSH_CRED_ID}",
+                    keyFileVariable: 'SSH_KEY'
+                )]) {
                     sh '''
                         set -e
                         SSH_CFG=$(mktemp)
@@ -260,19 +231,19 @@ Host server
     ConnectTimeout 20
 EOF
 
+                        echo "📦 Streaming Backend & Frontend images to ${VM_HOST} over SSH..."
+                        docker save "${BACKEND_IMAGE}:latest" "${FRONTEND_IMAGE}:latest" | gzip | ssh -F "$SSH_CFG" server "gunzip | docker load"
+
                         ssh -F "$SSH_CFG" server \
-                            "VM_APP_DIR='${VM_APP_DIR}' DOCKERHUB_USER='${DOCKERHUB_USER}' DOCKERHUB_PASSWORD='${DOCKERHUB_PASSWORD}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
+                            "VM_APP_DIR='${VM_APP_DIR}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
 set -e
-echo "${DOCKERHUB_PASSWORD}" | docker login -u "${DOCKERHUB_USER}" --password-stdin
 cd "${VM_APP_DIR}/deploy/compose"
-docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" pull
 docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
 if ! docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" up -d --no-build --force-recreate --remove-orphans; then
     docker logs --tail 100 "${BACKEND_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${FRONTEND_CONTAINER}" 2>&1 || true
     exit 1
 fi
-docker logout
 docker image prune -af --filter "until=12h" || true
 REMOTE_DEPLOY
 
