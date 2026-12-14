@@ -43,4 +43,4 @@ sudo docker compose -f deploy/compose/docker-compose.yml --env-file .env up -d -
 sudo docker image prune -f
 
 echo "Deployment completed successfully."
-echo "Application URL: http://$(hostname -I | awk '{print $1}' || echo '192.168.1.50')"
+echo "Application URL: http://$(hostname -I | awk '{print $1}' || echo '192.168.1.128')"

@@ -3,7 +3,7 @@
  * Validates Frontend, Backend API, Database, and S3 integration.
  */
 
-const FRONTEND_HOST = process.env.CLIENT_HOST || '192.168.1.50';
+const FRONTEND_HOST = process.env.CLIENT_HOST || '192.168.1.128';
 const FRONTEND_URL = `http://${FRONTEND_HOST}`;
 
 async function runTests() {
