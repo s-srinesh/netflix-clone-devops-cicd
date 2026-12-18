@@ -1,0 +1,28 @@
+project_name = "netflix-clone"
+environment  = "prod"
+aws_region   = "ap-southeast-2"
+
+# Networking
+vpc_cidr           = "10.0.0.0/16"
+single_nat_gateway = true
+
+# Security (Restrict SSH to your public IP/32!)
+admin_ssh_cidr = "0.0.0.0/0"
+ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... your-key@workstation"
+
+# Compute
+frontend_instance_type = "t3.micro"
+backend_instance_type  = "t3.small"
+
+# RDS PostgreSQL
+db_name                = "netflix"
+db_username            = "postgres"
+db_password            = "ChangeMeStrongPassword123!"
+db_instance_class      = "db.t4g.micro"
+db_multi_az            = false
+db_deletion_protection = false
+db_skip_final_snapshot = true
+
+# S3 Video Bucket (must be globally unique)
+s3_bucket_name   = "netflix-clone-videos-prod-unique-2026"
+s3_force_destroy = false

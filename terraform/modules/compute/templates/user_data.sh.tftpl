@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y ca-certificates curl gnupg
+
+if ! command -v docker >/dev/null 2>&1; then
+  curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+  sh /tmp/get-docker.sh
+  rm -f /tmp/get-docker.sh
+  systemctl enable --now docker
+fi
+
+usermod -aG docker ubuntu || true
+mkdir -p /home/ubuntu/netflix-clone
+chown -R ubuntu:ubuntu /home/ubuntu/netflix-clone
