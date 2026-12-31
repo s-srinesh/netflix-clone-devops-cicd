@@ -20,6 +20,7 @@ pipeline {
         DB_CONTAINER          = "netflix-postgres"
         BACKEND_CONTAINER     = "netflix-backend"
         FRONTEND_CONTAINER    = "netflix-frontend"
+        NGINX_CONTAINER       = "netflix-nginx"
         CLOUDFLARED_CONTAINER = "netflix-cloudflared"
     }
 
@@ -165,7 +166,7 @@ EOF
                         ssh -F "$SSH_CFG" server "VM_APP_DIR='${VM_APP_DIR}' VM_HOST='${VM_HOST}' CF_TUNNEL_TOKEN_CLEAN='${CF_TUNNEL_TOKEN_CLEAN}' bash -s" << 'REMOTE_ENV'
 set -e
 ENV_FILE="${VM_APP_DIR}/.env"
-sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/deploy/compose/docker-compose.yml" "${VM_APP_DIR}/deploy/nginx/nginx.conf"
+sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/deploy/compose/docker-compose.yml" "${VM_APP_DIR}/deploy/nginx/nginx.conf" "${VM_APP_DIR}/deploy/nginx/frontend.conf"
 
 upsert_env() {
     local KEY="$1"
@@ -213,7 +214,7 @@ Host server
 EOF
 
                         ssh -F "$SSH_CFG" server \
-                            "VM_APP_DIR='${VM_APP_DIR}' DB_CONTAINER='${DB_CONTAINER}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' CLOUDFLARED_CONTAINER='${CLOUDFLARED_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
+                            "VM_APP_DIR='${VM_APP_DIR}' DB_CONTAINER='${DB_CONTAINER}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' NGINX_CONTAINER='${NGINX_CONTAINER}' CLOUDFLARED_CONTAINER='${CLOUDFLARED_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
 set -e
 cd "${VM_APP_DIR}/deploy/compose"
 docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
@@ -221,6 +222,7 @@ if ! docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" up -d 
     docker logs --tail 100 "${DB_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${BACKEND_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${FRONTEND_CONTAINER}" 2>&1 || true
+    docker logs --tail 100 "${NGINX_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${CLOUDFLARED_CONTAINER}" 2>&1 || true
     exit 1
 fi
@@ -277,6 +279,7 @@ EOF
                         check_remote_container "$DB_CONTAINER"          "PostgreSQL"
                         check_remote_container "$BACKEND_CONTAINER"     "Backend"
                         check_remote_container "$FRONTEND_CONTAINER"    "Frontend"
+                        check_remote_container "$NGINX_CONTAINER"       "Nginx Proxy"
                         check_remote_container "$CLOUDFLARED_CONTAINER" "Cloudflare Tunnel"
 
                         echo "🌐 Verifying end-to-end health (Nginx -> Backend)..."

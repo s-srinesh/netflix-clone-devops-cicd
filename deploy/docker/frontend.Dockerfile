@@ -19,8 +19,8 @@ FROM nginx:alpine
 # Copy built static files to Nginx web root
 COPY --from=build /app/dist /usr/share/nginx/html
 
-# Copy custom Nginx configuration for single-server Docker network reverse proxy
-COPY deploy/nginx/nginx.conf /etc/nginx/conf.d/default.conf
+# Copy minimal static SPA config (reverse proxy lives in separate nginx image)
+COPY deploy/nginx/frontend.conf /etc/nginx/conf.d/default.conf
 
 # Expose HTTP port 80
 EXPOSE 80
