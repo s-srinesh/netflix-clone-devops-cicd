@@ -3,7 +3,7 @@ pipeline {
     environment {
         // ── Credentials IDs ─────────────────────────────────────────────────
         VM_SSH_CRED_ID   = "Netflix-ssh" // Jenkins SSH key credential ID (srinesh-demo)
-        ENV_FILE_CRED_ID = "netflix-env"        // Jenkins Secret File credential ID (.env)
+        ENV_FILE_CRED_ID = "netflix-env" // Jenkins Secret File credential ID (.env)
 
         // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
         VM_USER     = "srinesh-demo"
@@ -41,17 +41,21 @@ pipeline {
                     credentialsId: "${VM_SSH_CRED_ID}",
                     keyFileVariable: 'SSH_KEY'
                 )]) {
-                    bat '''
-                        @echo off
-                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
-                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
-                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
-                        icacls "%LOCAL_KEY%" /inheritance:r >nul
-                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "echo Server SSH OK && hostname && hostname -I"
-                        set "RC=%ERRORLEVEL%"
-                        del /f /q "%LOCAL_KEY%" >nul 2>&1
-                        exit /b %RC%
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+                        ssh -F "$SSH_CFG" server 'echo "🔑 Server SSH OK — $(hostname) ($(hostname -I | awk "{print \$1}"))"'
                     '''
                 }
                 echo '✅ SSH connection verified.'
@@ -62,11 +66,29 @@ pipeline {
         stage('🛠️ Ensure Docker on Server') {
             steps {
                 echo '🛠️ Checking and installing Docker & Docker Compose on server...'
-                script {
-                    writeFile file: '.ci_ensure_docker.sh', text: '''#!/usr/bin/env bash
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${VM_SSH_CRED_ID}",
+                    keyFileVariable: 'SSH_KEY'
+                )]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        ssh -F "$SSH_CFG" server 'bash -s' << 'REMOTE_SCRIPT'
 set -e
 if ! command -v docker >/dev/null 2>&1; then
-    echo "Installing Docker via get.docker.com..."
+    echo '🐳 Docker not found. Installing via get.docker.com...'
     sudo rm -f /etc/apt/sources.list.d/docker.list || true
     curl -fsSL https://get.docker.com -o get-docker.sh
     sudo sh get-docker.sh
@@ -83,23 +105,7 @@ if ! id -nG "$TARGET_USER" | grep -qw docker; then
 fi
 sudo docker --version
 sudo docker compose version
-'''
-                }
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: "${VM_SSH_CRED_ID}",
-                    keyFileVariable: 'SSH_KEY'
-                )]) {
-                    bat '''
-                        @echo off
-                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
-                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
-                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
-                        icacls "%LOCAL_KEY%" /inheritance:r >nul
-                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_ensure_docker.sh
-                        set "RC=%ERRORLEVEL%"
-                        del /f /q "%LOCAL_KEY%" >nul 2>&1
-                        exit /b %RC%
+REMOTE_SCRIPT
                     '''
                 }
                 echo '✅ Docker & Docker Compose are ready on server.'
@@ -120,49 +126,50 @@ sudo docker compose version
         stage('📁 Copy Code & Configs to Server') {
             steps {
                 echo "📁 Syncing repository and .env to ${VM_HOST}:${VM_APP_DIR}..."
-                script {
-                    writeFile file: '.ci_prepare_env.sh', text: """#!/usr/bin/env bash
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
+                    file(credentialsId: "${ENV_FILE_CRED_ID}", variable: 'SECRET_ENV_FILE')
+                ]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        ssh -F "$SSH_CFG" server "mkdir -p ${VM_APP_DIR}"
+                        tar --exclude=.git --exclude=node_modules --exclude=.env -czf - . | \
+                            ssh -F "$SSH_CFG" server "tar -xzf - -C ${VM_APP_DIR}"
+                        scp -F "$SSH_CFG" "$SECRET_ENV_FILE" "server:${VM_APP_DIR}/.env"
+
+                        ssh -F "$SSH_CFG" server "VM_APP_DIR='${VM_APP_DIR}' VM_HOST='${VM_HOST}' bash -s" << 'REMOTE_ENV'
 set -e
 ENV_FILE="${VM_APP_DIR}/.env"
-sed -i 's/\\r\$//' "\$ENV_FILE" "${VM_APP_DIR}/deploy/compose/docker-compose.yml" "${VM_APP_DIR}/deploy/nginx/nginx.conf"
+sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/deploy/compose/docker-compose.yml" "${VM_APP_DIR}/deploy/nginx/nginx.conf"
 
 upsert_env() {
-    local KEY="\$1"
-    local VAL="\$2"
-    if grep -qE "^\${KEY}=" "\$ENV_FILE"; then
-        sed -i "s|^\${KEY}=.*|\${KEY}=\${VAL}|" "\$ENV_FILE"
+    local KEY="$1"
+    local VAL="$2"
+    if grep -qE "^${KEY}=" "$ENV_FILE"; then
+        sed -i "s|^${KEY}=.*|${KEY}=${VAL}|" "$ENV_FILE"
     else
-        printf '\\n%s=%s\\n' "\$KEY" "\$VAL" >> "\$ENV_FILE"
+        printf '\n%s=%s\n' "$KEY" "$VAL" >> "$ENV_FILE"
     fi
 }
 
 upsert_env "CLIENT_HOST" "${VM_HOST}"
 upsert_env "CLIENT_URL"  "http://${VM_HOST}"
 
-chmod 600 "\$ENV_FILE"
-"""
-                }
-                withCredentials([
-                    sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
-                    file(credentialsId: "${ENV_FILE_CRED_ID}", variable: 'SECRET_ENV_FILE')
-                ]) {
-                    bat '''
-                        @echo off
-                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
-                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
-                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
-                        icacls "%LOCAL_KEY%" /inheritance:r >nul
-                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "mkdir -p %VM_APP_DIR%"
-                        if errorlevel 1 (del /f /q "%LOCAL_KEY%" >nul 2>&1 & exit /b 1)
-                        tar --exclude=.git --exclude=node_modules --exclude=.env --exclude=.ci_ensure_docker.sh --exclude=.ci_prepare_env.sh -czf - . | ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL %VM_USER%@%VM_HOST% "tar -xzf - -C %VM_APP_DIR%"
-                        if errorlevel 1 (del /f /q "%LOCAL_KEY%" >nul 2>&1 & exit /b 1)
-                        scp -i "%LOCAL_KEY%" -P %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL "%SECRET_ENV_FILE%" %VM_USER%@%VM_HOST%:%VM_APP_DIR%/.env
-                        if errorlevel 1 (del /f /q "%LOCAL_KEY%" >nul 2>&1 & exit /b 1)
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_prepare_env.sh
-                        set "RC=%ERRORLEVEL%"
-                        del /f /q "%LOCAL_KEY%" >nul 2>&1
-                        exit /b %RC%
+chmod 600 "$ENV_FILE"
+REMOTE_ENV
                     '''
                 }
                 echo '✅ Code, configs, and .env synced to server.'
@@ -173,8 +180,27 @@ chmod 600 "\$ENV_FILE"
         stage('🚀 Build & Deploy on Server') {
             steps {
                 echo "🚀 Building and deploying containers on ${VM_HOST}..."
-                script {
-                    writeFile file: '.ci_deploy.sh', text: """#!/usr/bin/env bash
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${VM_SSH_CRED_ID}",
+                    keyFileVariable: 'SSH_KEY'
+                )]) {
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        ssh -F "$SSH_CFG" server \
+                            "VM_APP_DIR='${VM_APP_DIR}' DB_CONTAINER='${DB_CONTAINER}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
 set -e
 cd "${VM_APP_DIR}/deploy/compose"
 docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
@@ -185,27 +211,12 @@ if ! docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" up -d 
     exit 1
 fi
 docker image prune -af --filter "until=12h" || true
-"""
-                }
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: "${VM_SSH_CRED_ID}",
-                    keyFileVariable: 'SSH_KEY'
-                )]) {
-                    bat '''
-                        @echo off
-                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
-                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
-                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
-                        icacls "%LOCAL_KEY%" /inheritance:r >nul
-                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_deploy.sh
-                        set "RC=%ERRORLEVEL%"
-                        del /f /q "%LOCAL_KEY%" >nul 2>&1
-                        exit /b %RC%
+REMOTE_DEPLOY
+
+                        echo '⏳ Waiting 15 seconds for services to initialize...'
+                        sleep 15
                     '''
                 }
-                echo '⏳ Waiting 15 seconds for services to initialize...'
-                sleep 15
                 echo '✅ Deployment completed on server.'
             }
         }
@@ -214,54 +225,59 @@ docker image prune -af --filter "until=12h" || true
         stage('🩺 Post-Deploy Smoke Test') {
             steps {
                 echo "🩺 Running smoke tests on ${VM_HOST}..."
-                script {
-                    writeFile file: '.ci_smoke_test.sh', text: """#!/usr/bin/env bash
-set -e
-check_container() {
-    local NAME="\$1"
-    local LABEL="\$2"
-    local STATUS=\$(docker inspect --format='{{.State.Status}}' "\$NAME" 2>/dev/null || echo 'missing')
-    local HEALTH=\$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "\$NAME" 2>/dev/null || echo 'none')
-    echo "\$LABEL (\$NAME): Status=\$STATUS | Health=\$HEALTH"
-    if [ "\$STATUS" != 'running' ] || [ "\$HEALTH" = 'unhealthy' ]; then
-        docker logs --tail 50 "\$NAME" 2>/dev/null || true
-        exit 1
-    fi
-}
-
-check_container "${DB_CONTAINER}"       "PostgreSQL"
-check_container "${BACKEND_CONTAINER}"  "Backend"
-check_container "${FRONTEND_CONTAINER}" "Frontend"
-
-echo "Verifying end-to-end health (Nginx -> Backend)..."
-curl -fsS -o /dev/null http://127.0.0.1/
-for i in \$(seq 1 10); do
-    if curl -fsS http://127.0.0.1/api/health; then
-        echo ""
-        exit 0
-    fi
-    echo "Waiting for backend health (\$i/10)..."
-    sleep 3
-done
-echo "End-to-end /api/health check failed after 30s." >&2
-exit 1
-"""
-                }
                 withCredentials([sshUserPrivateKey(
                     credentialsId: "${VM_SSH_CRED_ID}",
                     keyFileVariable: 'SSH_KEY'
                 )]) {
-                    bat '''
-                        @echo off
-                        set "LOCAL_KEY=%TEMP%\\ci_ssh_%RANDOM%.key"
-                        copy /y "%SSH_KEY%" "%LOCAL_KEY%" >nul
-                        for /f "delims=" %%u in ('whoami') do set "CUR_USER=%%u"
-                        icacls "%LOCAL_KEY%" /inheritance:r >nul
-                        icacls "%LOCAL_KEY%" /grant:r "%CUR_USER%:F" >nul
-                        ssh -i "%LOCAL_KEY%" -p %VM_SSH_PORT% -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ConnectTimeout=20 %VM_USER%@%VM_HOST% "tr -d '\\r' | bash -s" < .ci_smoke_test.sh
-                        set "RC=%ERRORLEVEL%"
-                        del /f /q "%LOCAL_KEY%" >nul 2>&1
-                        exit /b %RC%
+                    sh '''
+                        set -e
+                        SSH_CFG=$(mktemp)
+                        trap 'rm -f "$SSH_CFG"' EXIT
+                        cat > "$SSH_CFG" << EOF
+Host server
+    HostName ${VM_HOST}
+    Port ${VM_SSH_PORT}
+    User ${VM_USER}
+    IdentityFile ${SSH_KEY}
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    ConnectTimeout 20
+EOF
+
+                        check_remote_container() {
+                            local CNAME="$1"
+                            local LABEL="$2"
+                            ssh -F "$SSH_CFG" server bash -s "$CNAME" "$LABEL" << 'EOF'
+NAME="$1"
+LABEL="$2"
+STATUS=$(docker inspect --format='{{.State.Status}}' "$NAME" 2>/dev/null || echo 'missing')
+HEALTH=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$NAME" 2>/dev/null || echo 'none')
+echo "$LABEL ($NAME): Status=$STATUS | Health=$HEALTH"
+if [ "$STATUS" != 'running' ] || [ "$HEALTH" = 'unhealthy' ]; then
+    docker logs --tail 50 "$NAME" 2>/dev/null || true
+    exit 1
+fi
+EOF
+                        }
+
+                        check_remote_container "$DB_CONTAINER"       "PostgreSQL"
+                        check_remote_container "$BACKEND_CONTAINER"  "Backend"
+                        check_remote_container "$FRONTEND_CONTAINER" "Frontend"
+
+                        echo "🌐 Verifying end-to-end health (Nginx -> Backend)..."
+                        ssh -F "$SSH_CFG" server 'bash -s' << 'EOF'
+curl -fsS -o /dev/null http://127.0.0.1/
+for i in $(seq 1 10); do
+    if curl -fsS http://127.0.0.1/api/health; then
+        echo ""
+        exit 0
+    fi
+    echo "Waiting for backend health ($i/10)..."
+    sleep 3
+done
+echo "❌ End-to-end /api/health check failed after 30s." >&2
+exit 1
+EOF
                     '''
                 }
                 echo '✅ Smoke test passed.'
