@@ -6,10 +6,10 @@ pipeline {
         ENV_FILE_CRED_ID = "netflix-env" // Jenkins Secret File credential ID (.env)
 
         // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
-        VM_USER     = "srinesh-demo"
+        VM_USER     = "srinesh"
         VM_HOST     = "192.168.1.130"
         VM_SSH_PORT = "22"
-        VM_APP_DIR  = "/home/srinesh-demo/netflix-clone"
+        VM_APP_DIR  = "/home/srinesh/netflix-clone"
 
         // ── Git Configuration ───────────────────────────────────────────────
         GIT_BRANCH = "srinesh-demo-seploy-server"
