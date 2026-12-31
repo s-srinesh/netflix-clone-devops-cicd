@@ -2,7 +2,7 @@ pipeline {
     agent any
     environment {
         // ── Credentials IDs ─────────────────────────────────────────────────
-        VM_SSH_CRED_ID   = "srinesh-server-ssh" // Jenkins SSH key credential ID (srinesh-demo)
+        VM_SSH_CRED_ID   = "Netflix-ssh" // Jenkins SSH key credential ID (srinesh-demo)
         ENV_FILE_CRED_ID = "netflix-env"        // Jenkins Secret File credential ID (.env)
 
         // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
