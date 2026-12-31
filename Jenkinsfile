@@ -7,7 +7,7 @@ pipeline {
 
         // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
         VM_USER     = "srinesh-demo"
-        VM_HOST     = "192.168.1.128"
+        VM_HOST     = "192.168.1.130"
         VM_SSH_PORT = "22"
         VM_APP_DIR  = "/home/srinesh-demo/netflix-clone"
 
