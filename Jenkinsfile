@@ -259,7 +259,7 @@ STATUS=$(docker inspect --format='{{.State.Status}}' "$NAME" 2>/dev/null || echo
 HEALTH=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$NAME" 2>/dev/null || echo 'none')
 echo "$LABEL ($NAME): Status=$STATUS | Health=$HEALTH"
 if [ "$STATUS" != 'running' ] || [ "$HEALTH" = 'unhealthy' ]; then
-    docker logs --tail 50 "$NAME" 2>/dev/null || true
+    docker logs --tail 50 "$NAME" 2>&1 || true
     exit 1
 fi
 EOF

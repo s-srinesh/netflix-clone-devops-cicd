@@ -1,4 +1,4 @@
 FROM cloudflare/cloudflared:latest
 
-# Reads TUNNEL_TOKEN from environment at runtime (never baked into image)
-ENTRYPOINT ["cloudflared", "tunnel", "--no-autoupdate", "run"]
+# Uses base image ENTRYPOINT and reads TUNNEL_TOKEN from environment at runtime
+CMD ["tunnel", "--no-autoupdate", "run"]
