@@ -59,7 +59,7 @@ export const MOCK_MOVIES = [
     original_title: 'Interstellar',
     overview:
       'The adventures of a group of explorers who make use of a newly discovered wormhole to surpass the limitations on human space travel and conquer the vast distances involved in an interstellar voyage.',
-    backdrop_path: '/rAiYTAppHXZnmA359n5y0YUl7kO.jpg',
+    backdrop_path: '/rAiYTfKGqDCRIIqo664sY9XZIvQ.jpg',
     poster_path: '/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg',
     media_type: 'movie',
     adult: false,
@@ -75,7 +75,7 @@ export const MOCK_MOVIES = [
     original_title: 'Dune',
     overview:
       'Paul Atreides, a brilliant and gifted young man born into a great destiny beyond his understanding, must travel to the most dangerous planet in the universe to ensure the future of his family and his people.',
-    backdrop_path: '/lzWHmY2qhFvjYgs6ZDM88m9vJ48.jpg',
+    backdrop_path: '/lzWHmYdfeFiMIY4JaMmtR7GEli3.jpg',
     poster_path: '/d5NXSklXo0qyIYkgV94XAgMIckC.jpg',
     media_type: 'movie',
     adult: false,
@@ -91,7 +91,7 @@ export const MOCK_MOVIES = [
     original_title: 'Avatar: The Way of Water',
     overview:
       'Set more than a decade after the events of the first film, learn the story of the Sully family, the trouble that follows them, the lengths they go to keep each other safe, and the tragedies they endure.',
-    backdrop_path: '/vL5LR6WdxWPjC0p1q4x7yqepV2w.jpg',
+    backdrop_path: '/ovM06PdF3M8wvKb06i4sjW3xoww.jpg',
     poster_path: '/t6HIqrRAclMCA60NsSmeqe9RmNV.jpg',
     media_type: 'movie',
     adult: false,
@@ -171,7 +171,7 @@ export const MOCK_MOVIES = [
     original_title: 'Gladiator',
     overview:
       'In the year 180, the death of Emperor Marcus Aurelius throws the Roman Empire into turmoil. Aurelius\'s son Commodus assumes power, but general Maximus must fight in the arena to exact his revenge.',
-    backdrop_path: '/bOKSN6iW0aG6t9k4iS3G8l0n3z6.jpg',
+    backdrop_path: '/ty8TGRuvJLPUmAR1H1nRIsgwvim.jpg',
     poster_path: '/ty8TGRuvJLPUmAR1H1nRIsgwvim.jpg',
     media_type: 'movie',
     adult: false,
@@ -255,7 +255,7 @@ export const MOCK_TV = [
     overview:
       '20 years after modern civilization has been destroyed, Joel, a hardened survivor, is hired to smuggle Ellie, a 14-year-old girl, out of an oppressive quarantine zone.',
     backdrop_path: '/uDgy6hyPd82kOHh6I95FLtLnj6p.jpg',
-    poster_path: '/uKvVjK1BvXDcrPX28ZBMH8m8Zeq.jpg',
+    poster_path: '/dmo6TYuuJgaYinXBPjrgG9mB5od.jpg',
     media_type: 'tv',
     adult: true,
     first_air_date: '2023-01-15',
