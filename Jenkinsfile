@@ -168,9 +168,10 @@ upsert_env() {
     fi
 }
 
+CF_TUNNEL_TOKEN_CLEAN=$(printf '%s' "${CF_TUNNEL_TOKEN}" | tr -d '[:space:]')
 upsert_env "CLIENT_HOST"             "${VM_HOST}"
 upsert_env "CLIENT_URL"              "http://${VM_HOST}"
-upsert_env "CLOUDFLARE_TUNNEL_TOKEN" "${CF_TUNNEL_TOKEN}"
+upsert_env "CLOUDFLARE_TUNNEL_TOKEN" "${CF_TUNNEL_TOKEN_CLEAN}"
 
 chmod 600 "$ENV_FILE"
 REMOTE_ENV
