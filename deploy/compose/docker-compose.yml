@@ -94,6 +94,24 @@ services:
     networks:
       - netflix-network
 
+  # ==========================================
+  # Cloudflare Tunnel Service
+  # ==========================================
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:-netflix-cloudflared:latest}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/cloudflared.Dockerfile
+    container_name: netflix-cloudflared
+    restart: always
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      frontend:
+        condition: service_healthy
+    networks:
+      - netflix-network
+
 networks:
   netflix-network:
     driver: bridge

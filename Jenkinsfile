@@ -2,8 +2,9 @@ pipeline {
     agent any
     environment {
         // ── Credentials IDs ─────────────────────────────────────────────────
-        VM_SSH_CRED_ID   = "Netflix-ssh" // Jenkins SSH key credential ID (srinesh-demo)
-        ENV_FILE_CRED_ID = "netflix-env" // Jenkins Secret File credential ID (.env)
+        VM_SSH_CRED_ID   = "Netflix-ssh"             // Jenkins SSH key credential ID (srinesh)
+        ENV_FILE_CRED_ID = "netflix-env"             // Jenkins Secret File credential ID (.env)
+        CF_TOKEN_CRED_ID = "cloudflare-tunnel-token" // Jenkins Secret Text credential ID (Cloudflare Tunnel token)
 
         // ── Target Ubuntu Server (Single-Server Deployment) ─────────────────
         VM_USER     = "srinesh"
@@ -16,9 +17,10 @@ pipeline {
         GIT_URL    = "https://github.com/s-srinesh/netflix-clone-devops-cicd.git"
 
         // ── Smoke Test: Container Names ─────────────────────────────────────
-        DB_CONTAINER       = "netflix-postgres"
-        BACKEND_CONTAINER  = "netflix-backend"
-        FRONTEND_CONTAINER = "netflix-frontend"
+        DB_CONTAINER          = "netflix-postgres"
+        BACKEND_CONTAINER     = "netflix-backend"
+        FRONTEND_CONTAINER    = "netflix-frontend"
+        CLOUDFLARED_CONTAINER = "netflix-cloudflared"
     }
 
     options {
@@ -128,7 +130,8 @@ REMOTE_SCRIPT
                 echo "📁 Syncing repository and .env to ${VM_HOST}:${VM_APP_DIR}..."
                 withCredentials([
                     sshUserPrivateKey(credentialsId: "${VM_SSH_CRED_ID}", keyFileVariable: 'SSH_KEY'),
-                    file(credentialsId: "${ENV_FILE_CRED_ID}", variable: 'SECRET_ENV_FILE')
+                    file(credentialsId: "${ENV_FILE_CRED_ID}", variable: 'SECRET_ENV_FILE'),
+                    string(credentialsId: "${CF_TOKEN_CRED_ID}", variable: 'CF_TUNNEL_TOKEN')
                 ]) {
                     sh '''
                         set -e
@@ -150,7 +153,7 @@ EOF
                             ssh -F "$SSH_CFG" server "tar -xzf - -C ${VM_APP_DIR}"
                         scp -F "$SSH_CFG" "$SECRET_ENV_FILE" "server:${VM_APP_DIR}/.env"
 
-                        ssh -F "$SSH_CFG" server "VM_APP_DIR='${VM_APP_DIR}' VM_HOST='${VM_HOST}' bash -s" << 'REMOTE_ENV'
+                        ssh -F "$SSH_CFG" server "VM_APP_DIR='${VM_APP_DIR}' VM_HOST='${VM_HOST}' CF_TUNNEL_TOKEN='${CF_TUNNEL_TOKEN}' bash -s" << 'REMOTE_ENV'
 set -e
 ENV_FILE="${VM_APP_DIR}/.env"
 sed -i 's/\r$//' "$ENV_FILE" "${VM_APP_DIR}/deploy/compose/docker-compose.yml" "${VM_APP_DIR}/deploy/nginx/nginx.conf"
@@ -165,8 +168,9 @@ upsert_env() {
     fi
 }
 
-upsert_env "CLIENT_HOST" "${VM_HOST}"
-upsert_env "CLIENT_URL"  "http://${VM_HOST}"
+upsert_env "CLIENT_HOST"             "${VM_HOST}"
+upsert_env "CLIENT_URL"              "http://${VM_HOST}"
+upsert_env "CLOUDFLARE_TUNNEL_TOKEN" "${CF_TUNNEL_TOKEN}"
 
 chmod 600 "$ENV_FILE"
 REMOTE_ENV
@@ -200,7 +204,7 @@ Host server
 EOF
 
                         ssh -F "$SSH_CFG" server \
-                            "VM_APP_DIR='${VM_APP_DIR}' DB_CONTAINER='${DB_CONTAINER}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
+                            "VM_APP_DIR='${VM_APP_DIR}' DB_CONTAINER='${DB_CONTAINER}' BACKEND_CONTAINER='${BACKEND_CONTAINER}' FRONTEND_CONTAINER='${FRONTEND_CONTAINER}' CLOUDFLARED_CONTAINER='${CLOUDFLARED_CONTAINER}' bash -s" << 'REMOTE_DEPLOY'
 set -e
 cd "${VM_APP_DIR}/deploy/compose"
 docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" down --timeout 30 || true
@@ -208,6 +212,7 @@ if ! docker compose -f docker-compose.yml --env-file "${VM_APP_DIR}/.env" up -d 
     docker logs --tail 100 "${DB_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${BACKEND_CONTAINER}" 2>&1 || true
     docker logs --tail 100 "${FRONTEND_CONTAINER}" 2>&1 || true
+    docker logs --tail 100 "${CLOUDFLARED_CONTAINER}" 2>&1 || true
     exit 1
 fi
 docker image prune -af --filter "until=12h" || true
@@ -260,9 +265,10 @@ fi
 EOF
                         }
 
-                        check_remote_container "$DB_CONTAINER"       "PostgreSQL"
-                        check_remote_container "$BACKEND_CONTAINER"  "Backend"
-                        check_remote_container "$FRONTEND_CONTAINER" "Frontend"
+                        check_remote_container "$DB_CONTAINER"          "PostgreSQL"
+                        check_remote_container "$BACKEND_CONTAINER"     "Backend"
+                        check_remote_container "$FRONTEND_CONTAINER"    "Frontend"
+                        check_remote_container "$CLOUDFLARED_CONTAINER" "Cloudflare Tunnel"
 
                         echo "🌐 Verifying end-to-end health (Nginx -> Backend)..."
                         ssh -F "$SSH_CFG" server 'bash -s' << 'EOF'
