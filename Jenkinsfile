@@ -153,9 +153,9 @@ EOF
                             ssh -F "$SSH_CFG" server "tar -xzf - -C ${VM_APP_DIR}"
                         scp -F "$SSH_CFG" "$SECRET_ENV_FILE" "server:${VM_APP_DIR}/.env"
 
-                        # Sanitize token on Jenkins side (handles pasted `docker run ... --token eyJ...`, quotes, or whitespace)
+                        # Sanitize token on Jenkins side (handles pasted `docker run ... --token eyJ...` or whitespace)
                         RAW_CF=$(printf '%s' "$CF_TUNNEL_TOKEN" | tr -d '\r\n' | sed -E 's/.*--token[=[:space:]]+//')
-                        CF_TUNNEL_TOKEN_CLEAN=$(printf '%s' "$RAW_CF" | sed -E "s/^['\"]//; s/['\"]$//" | awk '{print $1}')
+                        CF_TUNNEL_TOKEN_CLEAN=$(printf '%s' "$RAW_CF" | awk '{print $1}' | tr -d '[:space:]')
                         echo "🔑 Cloudflare token length: ${#CF_TUNNEL_TOKEN_CLEAN}"
                         case "$CF_TUNNEL_TOKEN_CLEAN" in
                             eyJ*) echo "✅ Cloudflare token prefix OK (eyJ...)" ;;

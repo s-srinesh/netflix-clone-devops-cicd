@@ -104,6 +104,7 @@ services:
       dockerfile: deploy/docker/cloudflared.Dockerfile
     container_name: netflix-cloudflared
     restart: always
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN}"]
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
